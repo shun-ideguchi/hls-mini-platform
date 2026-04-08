@@ -1,0 +1,13 @@
+.idea/
+.vscode/
+
+bin/
+dist/
+tmp/
+
+.env
+
+storage/input/*
+storage/output/*
+!storage/input/.gitkeep
+!storage/output/.gitkeep

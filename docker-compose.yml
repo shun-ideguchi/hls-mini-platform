@@ -1,0 +1,70 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: build/dev/Dockerfile
+    container_name: hls-mini-platform-api
+    working_dir: /app
+    command: go run ./cmd/api
+    env_file:
+      - .env.example
+    environment:
+      APP_ENV: development
+      APP_PORT: 8080
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      INPUT_DIR: /app/storage/input
+      OUTPUT_DIR: /app/storage/output
+      FFMPEG_BINARY: ffmpeg
+      WORKER_POLL_INTERVAL_SECONDS: 5
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: .
+      dockerfile: build/dev/Dockerfile
+    container_name: hls-mini-platform-worker
+    working_dir: /app
+    command: go run ./cmd/worker
+    env_file:
+      - .env.example
+    environment:
+      APP_ENV: development
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      INPUT_DIR: /app/storage/input
+      OUTPUT_DIR: /app/storage/output
+      FFMPEG_BINARY: ffmpeg
+      WORKER_POLL_INTERVAL_SECONDS: 5
+    volumes:
+      - ./:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: hls-mini-platform-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: hls_platform
+      POSTGRES_USER: hls_user
+      POSTGRES_PASSWORD: hls_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hls_user -d hls_platform"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
