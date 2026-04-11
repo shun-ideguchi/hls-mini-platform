@@ -6,28 +6,24 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/shun-ideguchi/hls-mini-platform/internal/config"
 	"github.com/shun-ideguchi/hls-mini-platform/internal/usecase"
 )
 
 type Service struct {
-	config     config.Config
-	transcoder usecase.Transcoder
+	pollInterval time.Duration
+	transcode    usecase.TranscodeService
 }
 
-func NewService(cfg config.Config, transcoder usecase.Transcoder) Service {
+func NewService(pollInterval string, transcode usecase.TranscodeService) Service {
 	return Service{
-		config:     cfg,
-		transcoder: transcoder,
+		pollInterval: parsePollInterval(pollInterval),
+		transcode:    transcode,
 	}
 }
 
 func (s Service) Start(ctx context.Context) error {
-	interval := parsePollInterval(s.config.WorkerPollIntervalSeconds)
-	ticker := time.NewTicker(interval)
+	ticker := time.NewTicker(s.pollInterval)
 	defer ticker.Stop()
-
-	log.Printf("worker scaffold ready: dsn=%s ffmpeg=%s", s.config.PostgresDSN(), s.transcoder.Binary())
 
 	for {
 		select {
@@ -35,7 +31,10 @@ func (s Service) Start(ctx context.Context) error {
 			log.Println("worker shutting down")
 			return nil
 		case <-ticker.C:
-			log.Println("worker poll tick: transcode_jobs polling scaffold is ready")
+			// 一定間隔で DB を確認し、未処理の transcode_jobs があれば1件ずつ処理する。
+			if err := s.transcode.ProcessNextQueued(ctx); err != nil {
+				log.Printf("worker process error: %v", err)
+			}
 		}
 	}
 }

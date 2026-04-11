@@ -17,21 +17,26 @@ Go で作る HLS 変換配信ミニプラットフォームのバックエンド
 .
 ├── build/dev/                 # 開発用 Dockerfile
 ├── cmd/api/                   # API entrypoint
+├── cmd/migrate/               # goose 実行用 entrypoint
 ├── cmd/worker/                # worker entrypoint
-├── db/migrations/             # DB マイグレーション置き場
+├── db/migrations/             # goose 形式の SQL migration
 ├── docs/architecture.md       # 役割分担と最小フロー
-├── internal/adapter/ffmpeg/   # ffmpeg adapter の土台
+├── internal/adapter/ffmpeg/   # ffmpeg adapter
+├── internal/adapter/storage/  # ローカルストレージ adapter
 ├── internal/config/           # 環境変数ロード
+├── internal/database/         # DB 接続
 ├── internal/domain/           # Video / TranscodeJob モデル
+├── internal/handler/          # HTTP handler
 ├── internal/repository/       # DB repository interface
+├── internal/repository/postgres/ # PostgreSQL 実装
 ├── internal/routes/           # HTTP ルーティング
-├── internal/usecase/          # API/worker 共通のユースケース層
+├── internal/storage/          # ストレージ interface
+├── internal/usecase/          # ユースケース層
 ├── internal/worker/           # worker のポーリングループ
 ├── storage/input/             # 元動画の保存先
-├── storage/output/            # HLS 出力先
-├── .env.example               # 環境変数雛形
-├── docker-compose.yml         # api / worker / postgres 起動定義
-└── go.mod
+├── storage/hls/               # HLS 出力先
+├── docker-compose.yml
+└── Makefile
 ```
 
 ## コンテナ構成
@@ -40,66 +45,95 @@ Go で作る HLS 変換配信ミニプラットフォームのバックエンド
   - 動画アップロード受付
   - 動画メタデータ登録
   - `transcode_jobs` 登録
-  - 動画/ジョブ状態の参照 API
+  - 動画とジョブ状態の参照 API
 - `worker`
   - `queued` な `transcode_jobs` のポーリング
   - `ffmpeg` による mp4 から HLS への変換
-  - `storage/output` への出力保存
-  - jobs / videos の状態更新
+  - `storage/hls` への出力保存
+  - jobs と videos の状態更新
 - `postgres`
   - メタデータとジョブ管理
 
-## 現時点の土台
+## migration 運用
 
-- `cmd/api/main.go`
-  - API サーバ起動のみを担当
-- `cmd/worker/main.go`
-  - worker 起動とポーリングループの入口を担当
-- `internal/routes`
-  - `chi` ベースの API ルーティング
-- `internal/domain`
-  - `videos` と `transcode_jobs` の状態モデル
-- `internal/repository`
-  - DB アクセスの interface
-- `internal/usecase`
-  - API でジョブを作り、worker で処理するためのユースケース境界
-- `internal/adapter/ffmpeg`
-  - ffmpeg 実行引数を組み立てる adapter の土台
-- `internal/worker`
-  - DB ポーリング型 worker の土台
+このリポジトリでは `goose` を使います。migration ファイルは [db/migrations/00001_create_videos_and_transcode_jobs.sql](C:/Users/syste/my_project/hls-mini-platform/db/migrations/00001_create_videos_and_transcode_jobs.sql) のように `-- +goose Up` / `-- +goose Down` 形式で管理します。
 
-まだ実際のアップロード保存、DB 接続、SQL 実行、ffmpeg 実行本体は未実装です。今回は責務分離と拡張しやすい骨格までを整えています。
-
-## 最小ジョブ実行フロー
-
-1. API が mp4 を受け付ける
-2. API が `videos` を登録する
-3. API が `transcode_jobs` を `queued` で作成する
-4. worker が DB をポーリングして `queued` ジョブを取る
-5. worker が job/video を `processing` に更新する
-6. worker が `ffmpeg` で HLS を生成する
-7. worker が成功時に `succeeded` / `ready`、失敗時に `failed` を反映する
-
-## 起動方法
-
-1. 必要に応じて `.env.example` を `.env` としてコピーして調整する
-2. 以下を実行する
+実行方法は 2 つあります。
 
 ```bash
-docker compose up --build
+go run ./cmd/migrate up
+go run ./cmd/migrate status
+go run ./cmd/migrate down
 ```
 
-3. API ヘルスチェックを確認する
+または `Makefile` を使います。
+
+```bash
+make migrate-up
+make migrate-status
+make migrate-down
+```
+
+`cmd/migrate` は `goose` ライブラリをラップした最小 CLI で、現時点では `up` `down` `status` `redo` `reset` をサポートしています。
+
+## 起動手順
+
+1. 必要に応じて `.env.example` を `.env` としてコピーして調整する
+2. PostgreSQL を起動する
+
+```bash
+docker compose up -d postgres
+```
+
+3. migration を適用する
+
+```bash
+go run ./cmd/migrate up
+```
+
+4. API と worker を起動する
+
+```bash
+docker compose up --build api worker
+```
+
+5. API ヘルスチェックを確認する
 
 ```bash
 curl http://localhost:8080/healthz
 ```
 
+## 動画アップロード API
+
+`multipart/form-data` の `file` フィールドで mp4 ファイルを受け付けます。アップロードされたファイルは `storage/input/{videoId}/source.mp4` に保存され、`videos` と `transcode_jobs` に `queued` 状態のレコードが作成されます。worker が処理すると HLS は `storage/hls/{videoId}/master.m3u8` を基準に生成されます。
+
+```bash
+curl -X POST http://localhost:8080/api/v1/videos \
+  -F "file=@./sample.mp4"
+```
+
+## 最小ジョブ実行フロー
+
+1. API が mp4 を受け付ける
+2. API が `storage/input/{videoId}/source.mp4` に保存する
+3. API が `videos` を `queued` で登録する
+4. API が `transcode_jobs` を `queued` で作成する
+5. worker が DB をポーリングして次のジョブを取得する
+6. worker が `ffmpeg` で `storage/hls/{videoId}/master.m3u8` を生成する
+7. worker が jobs と videos の状態を更新する
+
+## HLS 配信エンドポイント
+
+生成済み HLS は認証なしで以下の URL から取得できます。
+
+```text
+GET /hls/{videoId}/master.m3u8
+GET /hls/{videoId}/segment_000.ts
+```
+
 ## 次に実装する対象
 
-- `videos` / `transcode_jobs` テーブル定義
-- アップロード API と動画メタデータ保存
-- `transcode_jobs` 作成処理
-- worker によるジョブ取得と排他制御
-- ffmpeg 実行と HLS 出力保存
-- HLS プレイリストとセグメントの配信 API
+- worker による `queued` ジョブ取得と排他制御
+- ffmpeg 実行本体
+- HLS 出力保存と `videos.hls_path` 更新
+- 動画一覧とジョブ状態参照 API

@@ -29,7 +29,7 @@ func Load() Config {
 		PostgresUser:              getEnv("POSTGRES_USER", "hls_user"),
 		PostgresPassword:          getEnv("POSTGRES_PASSWORD", "hls_password"),
 		InputDir:                  getEnv("INPUT_DIR", "./storage/input"),
-		OutputDir:                 getEnv("OUTPUT_DIR", "./storage/output"),
+		OutputDir:                 getEnv("OUTPUT_DIR", "./storage/hls"),
 		FFmpegBinary:              getEnv("FFMPEG_BINARY", "ffmpeg"),
 		WorkerPollIntervalSeconds: getEnv("WORKER_POLL_INTERVAL_SECONDS", "5"),
 	}

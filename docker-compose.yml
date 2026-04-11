@@ -14,7 +14,7 @@ services:
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
       INPUT_DIR: /app/storage/input
-      OUTPUT_DIR: /app/storage/output
+      OUTPUT_DIR: /app/storage/hls
       FFMPEG_BINARY: ffmpeg
       WORKER_POLL_INTERVAL_SECONDS: 5
     ports:
@@ -39,7 +39,7 @@ services:
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
       INPUT_DIR: /app/storage/input
-      OUTPUT_DIR: /app/storage/output
+      OUTPUT_DIR: /app/storage/hls
       FFMPEG_BINARY: ffmpeg
       WORKER_POLL_INTERVAL_SECONDS: 5
     volumes:

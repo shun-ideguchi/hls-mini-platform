@@ -8,6 +8,6 @@ tmp/
 .env
 
 storage/input/*
-storage/output/*
+storage/hls/*
 !storage/input/.gitkeep
-!storage/output/.gitkeep
+!storage/hls/.gitkeep
